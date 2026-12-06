@@ -2,10 +2,12 @@
 
 from datetime import timedelta
 from decimal import Decimal
-
+from app.schemas.order import OrderTimelineEntry
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 from app.core.errors import bad_request, conflict
 from app.db.base import utcnow
 from app.models import (
@@ -379,3 +381,33 @@ def try_complete_order(db: Session, order: Order, user: User | None) -> bool:
         "order", order.id,
     )
     return True
+
+
+
+def load_order_timeline(db: Session, order_id: int, user: User) -> list[OrderTimelineEntry]:
+    order = db.get(Order, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    if user.role == "HOSPITAL" and order.hospital_id != user.hospital_id:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    stmt = (
+        select(OrderStatusHistory)
+        .where(OrderStatusHistory.order_id == order_id)
+        .options(selectinload(OrderStatusHistory.changed_by))
+        .order_by(OrderStatusHistory.created_at.asc())
+    )
+    entries = db.scalars(stmt).all()
+
+    return [
+        OrderTimelineEntry(
+            id=entry.id,
+            old_status=entry.from_status,
+            new_status=entry.to_status,
+            note=entry.note,
+            created_at=entry.created_at,
+            changed_by_name=entry.changed_by.full_name if entry.changed_by else None,
+        )
+        for entry in entries
+    ]
