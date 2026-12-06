@@ -30,6 +30,7 @@ from app.services import orders as order_service
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
+from app.services.orders import load_order_timeline
 
 def load_order(db, order_id: int) -> Order:
     order = db.scalar(
@@ -109,9 +110,7 @@ def get_order(order_id: int, db: DbSession, user: CurrentUser):
 
 @router.get("/{order_id}/timeline", response_model=list[OrderTimelineEntry])
 def get_order_timeline(order_id: int, db: DbSession, user: CurrentUser):
-    # TODO(F1): return the order's status history (OrderStatusHistory rows, oldest first)
-    # mapped to OrderTimelineEntry. Hospital users may only read their own orders.
-    raise NotImplementedFeature("F1", "The order timeline is not available yet.")
+    return load_order_timeline(db, order_id, user)
 
 
 @router.get("/{order_id}/stock-check", response_model=StockCheckOut)

@@ -205,10 +205,11 @@ class StockCheckOut(BaseModel):
 
 class OrderTimelineEntry(BaseModel):
     """Response contract for GET /orders/{id}/timeline (feature F1)."""
-
     id: int
-    from_status: OrderStatus | None
-    to_status: OrderStatus
+    old_status: OrderStatus | None
+    new_status: OrderStatus
     note: str | None
     changed_by_name: str | None
     created_at: datetime
+
+    model_config ={"from_attributes":True}
