@@ -20,7 +20,6 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],
 )
-
 api = APIRouter(prefix="/api")
 api.include_router(auth.router)
 api.include_router(users.router)
@@ -39,7 +38,7 @@ api.include_router(insights.notifications_router)
 api.include_router(insights.reports_router)
 app.include_router(api)
 
-
 @app.get("/api/health", tags=["health"])
 def health():
     return {"status": "ok"}
+
