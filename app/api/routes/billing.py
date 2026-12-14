@@ -1,10 +1,15 @@
+import asyncio
 from datetime import date, timedelta, timezone, tzinfo
 from importlib.metadata import pass_none
-
+from decimal  import Decimal
 from fastapi import APIRouter, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.sql.coercions import expect
+from sqlalchemy.testing import exclude
+
 from app.Mail import send_overdue_reminder_email
 from sqlalchemy.orm import selectinload
 from app.Mail import send_overdue_reminder_email
@@ -21,6 +26,7 @@ from app.api.pagination import paginate
 from app.api.routes.hospitals import update_hospital
 from app.core.errors import NotImplementedFeature, not_found
 from app.db.base import utcnow
+from app.db.session import SessionLocal
 from app.models import Hospital, Invoice, Order, Payment
 from app.models.enums import InvoiceStatus, InvoiceType
 from app.schemas.billing import (
@@ -225,8 +231,17 @@ async def run_payment_reminders(db: DbSession, _: ManagerUser):
         marked_overdue=marked_overdue,
     )
 
-
-
+def run_schedule_payment_reminder() -> None:
+    """Entry point called by `schedule` every day at 06:00."""
+    db = SessionLocal()
+    try:
+        result = asyncio.run(run_payment_reminders(db))
+        print(f"[reminder job 06:00 AM] Completed: {result}")
+    except Exception as exc:
+        db.rollback()
+        print(f"[reminder 06:00] failed: {exc}")
+    finally:
+        db.close()
 
 
 
