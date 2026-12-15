@@ -14,7 +14,7 @@ def _make_engine(url: str):
             url, connect_args={"check_same_thread": False}, poolclass=StaticPool
         )
     return create_engine(
-        url, pool_pre_ping=True, pool_size=5, max_overflow=10, pool_recycle=1800
+        url, pool_pre_ping=True, pool_size=5, max_overflow=10, pool_recycle=1800,echo=True
     )
 
 

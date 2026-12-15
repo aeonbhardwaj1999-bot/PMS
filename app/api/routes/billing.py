@@ -1,8 +1,18 @@
-from datetime import date
-
+import asyncio
+from datetime import date, timedelta, timezone, tzinfo
+from importlib.metadata import pass_none
+from decimal  import Decimal
 from fastapi import APIRouter, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.sql.coercions import expect
+from sqlalchemy.testing import exclude
+
+from app.Mail import send_overdue_reminder_email
+from sqlalchemy.orm import selectinload
+from app.Mail import send_overdue_reminder_email
 
 from app.api.deps import (
     CurrentUser,
@@ -13,7 +23,10 @@ from app.api.deps import (
     is_hospital_user,
 )
 from app.api.pagination import paginate
+from app.api.routes.hospitals import update_hospital
 from app.core.errors import NotImplementedFeature, not_found
+from app.db.base import utcnow
+from app.db.session import SessionLocal
 from app.models import Hospital, Invoice, Order, Payment
 from app.models.enums import InvoiceStatus, InvoiceType
 from app.schemas.billing import (
@@ -166,8 +179,77 @@ def record_payment(payload: PaymentCreate, db: DbSession, user: ManagerUser):
 
 
 @payments_router.post("/reminders/run", response_model=ReminderRunResult)
-def run_payment_reminders(db: DbSession, _: ManagerUser):
-    # TODO(F2): see docs/BACKEND_TASKS.md - queue PAYMENT_REMINDER emails for invoices
-    # due within 3 days or already overdue, flip overdue ones to OVERDUE, and never
-    # remind the same invoice twice within 24 hours (use Invoice.last_reminder_at).
-    raise NotImplementedFeature("F2", "Automatic payment reminders are not available yet.")
+async def run_payment_reminders(db: DbSession, _: ManagerUser):
+    now_utc = datetime.now(timezone.utc)
+    today = now_utc.date()
+    due_cutoff = today + timedelta(days=3)
+    cooldown_cutoff = now_utc - timedelta(hours=24)
+
+    query = (
+        select(Invoice)
+        .options(selectinload(Invoice.hospital))
+        .where(Invoice.status.in_(["UNPAID", "PARTIALLY_PAID", "OVERDUE"]))
+    )
+    fetched_invoice = db.execute(query).scalars().all()
+
+    checked = len(fetched_invoice)
+    marked_overdue = 0
+    reminders_queued = 0
+
+    for invoice in fetched_invoice:
+        amount_due = (invoice.grand_total) - (invoice.amount_paid)
+        if amount_due <= 0:
+            continue
+
+        # 1. Move overdue UNPAID / PARTIALLY_PAID invoices to OVERDUE
+        if invoice.due_date < today and invoice.status in ("UNPAID", "PARTIALLY_PAID"):
+            invoice.status = "OVERDUE"
+            marked_overdue += 1
+
+        # 2. Check 3-day window and 24-hour cooldown
+        if invoice.due_date <= due_cutoff:
+            last_rem = invoice.last_reminder_at
+            if last_rem is not None and last_rem.tzinfo is None:
+                last_rem = last_rem.replace(tzinfo=timezone.utc)
+
+            if last_rem is None or last_rem <= cooldown_cutoff:
+                if invoice.hospital and invoice.hospital.email:
+                    await send_overdue_reminder_email(
+                        recipient_email=invoice.hospital.email,
+                        hospital_name=invoice.hospital.name,
+                        invoice_number=invoice.invoice_number,
+                        amount_due=amount_due,
+                        due_date=invoice.due_date,
+                    )
+                invoice.last_reminder_at = now_utc
+                reminders_queued += 1
+
+    db.commit()
+    return ReminderRunResult(
+        checked=checked,
+        reminders_queued=reminders_queued,
+        marked_overdue=marked_overdue,
+    )
+
+def run_schedule_payment_reminder() -> None:
+    """Entry point called by `schedule` every day at 06:00."""
+    db = SessionLocal()
+    try:
+        result = asyncio.run(run_payment_reminders(db))
+        print(f"[reminder job 06:00 AM] Completed: {result}")
+    except Exception as exc:
+        db.rollback()
+        print(f"[reminder 06:00] failed: {exc}")
+    finally:
+        db.close()
+
+
+
+
+
+
+
+
+
+
+
